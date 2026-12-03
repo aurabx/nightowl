@@ -280,6 +280,7 @@ pub struct DeletePeerResult {
 pub struct PublicConfig {
     pub local_ae_title: String,
     pub listen_port: u16,
+    pub strict_called_ae: bool,
     pub store_dir: PathBuf,
 }
 
@@ -288,6 +289,7 @@ impl From<&AppConfig> for PublicConfig {
         Self {
             local_ae_title: cfg.local_ae_title.clone(),
             listen_port: cfg.listen_port,
+            strict_called_ae: cfg.strict_called_ae,
             store_dir: cfg.store_dir.clone(),
         }
     }

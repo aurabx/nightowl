@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Require matching called AE Title** setting. When on, NightOwl's DICOM listener rejects any association addressed to an AE Title other than its own Local AE Title, with the standard "called AE title not recognized" reason. The Activity log names the called AE Title that was rejected. The setting is off by default, so NightOwl still answers to any called AE Title unless you turn it on. Use it to catch a peer that has NightOwl's AE Title wrong: without it, C-ECHO and C-FIND succeed and the mismatch only shows when a C-MOVE's return association is refused. The setting is in Settings, `nightowl-cli config show` and the MCP `get_config` tool (`strict_called_ae` in `config.json`).
+
 ## [0.6.2] — 2026-11-22
 
 ### Security

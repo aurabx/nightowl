@@ -28,6 +28,17 @@ pub struct AppConfig {
     /// TCP port the SCP listener will bind to.
     pub listen_port: u16,
 
+    /// When true, the SCP listener rejects any association whose called
+    /// AE Title does not match `local_ae_title`. Off by default because
+    /// NightOwl is a test tool that often stands in for whatever AE a
+    /// peer was configured with. Turning it on surfaces a peer that has
+    /// NightOwl's AE Title wrong at C-ECHO time, instead of only when a
+    /// C-MOVE's return association is rejected by the peer.
+    ///
+    /// `#[serde(default)]` keeps older `config.json` files loadable.
+    #[serde(default)]
+    pub strict_called_ae: bool,
+
     /// Directory on disk that holds received SOP Instances and is the
     /// source of truth for C-FIND / C-MOVE / C-GET responses.
     pub store_dir: PathBuf,
@@ -73,6 +84,7 @@ impl AppConfig {
         Self {
             local_ae_title: "NIGHTOWL".to_string(),
             listen_port: 11112,
+            strict_called_ae: false,
             store_dir: home.join("dicom-store"),
             mcp: McpConfig::default(),
         }
@@ -317,6 +329,7 @@ mod tests {
         let cfg = load_or_default(&cfg_path, AppConfig::default_with_home(&tmp_dir)).unwrap();
         assert_eq!(cfg.local_ae_title, "OLD");
         assert_eq!(cfg.mcp, McpConfig::default());
+        assert!(!cfg.strict_called_ae);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
@@ -331,6 +344,7 @@ mod tests {
         let mut cfg = AppConfig::default_with_home(&tmp_dir);
         cfg.local_ae_title = "ROUNDTRIP".to_string();
         cfg.listen_port = 11113;
+        cfg.strict_called_ae = true;
 
         save(&cfg_path, &cfg).expect("save ok");
 

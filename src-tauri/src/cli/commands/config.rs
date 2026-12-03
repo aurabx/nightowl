@@ -29,6 +29,7 @@ fn show(ctx: &Context, format: OutputFormat) -> Result<(), AppError> {
                  config_path:    {}\n\
                  local_ae_title: {}\n\
                  listen_port:    {}\n\
+                 strict_called_ae: {}\n\
                  store_dir:      {}\n\
                  mcp.enabled:    {}\n\
                  mcp.port:       {}\n",
@@ -36,6 +37,7 @@ fn show(ctx: &Context, format: OutputFormat) -> Result<(), AppError> {
                 ctx.paths.config.display(),
                 cfg.local_ae_title,
                 cfg.listen_port,
+                cfg.strict_called_ae,
                 cfg.store_dir.display(),
                 cfg.mcp.enabled,
                 cfg.mcp.port,

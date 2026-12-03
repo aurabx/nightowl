@@ -54,10 +54,12 @@ use dicom_object::InMemDicomObject;
 use dicom_object::{open_file, FileMetaTableBuilder};
 use dicom_transfer_syntax_registry::TransferSyntaxRegistry;
 use dicom_ul::association::client::ClientAssociationOptions;
-use dicom_ul::association::server::{ServerAssociation, ServerAssociationOptions};
+use dicom_ul::association::server::{AccessControl, ServerAssociation, ServerAssociationOptions};
 use dicom_ul::association::Association;
 use dicom_ul::association::ClientAssociation;
-use dicom_ul::pdu::PresentationContextResultReason;
+use dicom_ul::pdu::{
+    AssociationRJServiceUserReason, PresentationContextResultReason, UserIdentity,
+};
 use dicom_ul::pdu::{PDataValue, PDataValueType, Pdu};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -275,6 +277,60 @@ pub struct ScpContext {
     pub local_ae_title: String,
     /// Modality Worklist store. M12's DMWL C-FIND handler queries it.
     pub worklist: Arc<WorklistStore>,
+    /// When true, inbound associations whose called AE Title does not
+    /// match `local_ae_title` are rejected. Mirrors
+    /// `AppConfig::strict_called_ae`.
+    pub strict_called_ae: bool,
+}
+
+/// Called AE Title rejected by `CalledAePolicy`, kept so the association
+/// handler can write a specific Activity message. `dicom-ul`'s own
+/// rejection error names only the reject reason, not the titles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CalledAeRejection {
+    calling_ae_title: String,
+    called_ae_title: String,
+}
+
+/// Returns true when `called` names this node. Both sides are trimmed
+/// because AE Titles are space-padded to 16 bytes on the wire and some
+/// SCUs keep the padding.
+fn called_ae_matches(local: &str, called: &str) -> bool {
+    local.trim() == called.trim()
+}
+
+/// Inbound association access control.
+///
+/// With `strict` off it accepts everything, which was NightOwl's only
+/// behaviour before the setting existed. With `strict` on it rejects a
+/// called AE Title that does not match this node's AE Title, using the
+/// standard "called AE title not recognized" reason. `dicom-ul`'s
+/// `AcceptCalledAeTitle` is not used because it compares untrimmed
+/// strings.
+struct CalledAePolicy {
+    strict: bool,
+    rejection: Arc<std::sync::Mutex<Option<CalledAeRejection>>>,
+}
+
+impl AccessControl for CalledAePolicy {
+    fn check_access(
+        &self,
+        this_ae_title: &str,
+        calling_ae_title: &str,
+        called_ae_title: &str,
+        _user_identity: Option<&UserIdentity>,
+    ) -> Result<(), AssociationRJServiceUserReason> {
+        if !self.strict || called_ae_matches(this_ae_title, called_ae_title) {
+            return Ok(());
+        }
+        if let Ok(mut slot) = self.rejection.lock() {
+            *slot = Some(CalledAeRejection {
+                calling_ae_title: calling_ae_title.trim().to_string(),
+                called_ae_title: called_ae_title.trim().to_string(),
+            });
+        }
+        Err(AssociationRJServiceUserReason::CalledAETitleNotRecognized)
+    }
 }
 
 /// Handle to the running SCP listener. Holding this struct alive is
@@ -478,8 +534,12 @@ fn handle_association(
     // is a retired DICOM transfer syntax; dicom_dictionary_std marks
     // the constant deprecated. Anything still offering it is on
     // retired equipment. Re-add via the raw UID string if needed.
+    let rejection = Arc::new(std::sync::Mutex::new(None));
     let mut options = ServerAssociationOptions::new()
-        .accept_any()
+        .ae_access_control(CalledAePolicy {
+            strict: scp.strict_called_ae,
+            rejection: rejection.clone(),
+        })
         // Some SCUs (notably DCMTK getscu) offer dozens of Storage SOP
         // Classes in their A-ASSOCIATE-RQ for C-GET. The default
         // 16 KB receive buffer is too small for the resulting PDU,
@@ -506,16 +566,27 @@ fn handle_association(
     let mut association = match options.establish(stream) {
         Ok(a) => a,
         Err(err) => {
+            let called_ae_rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
+            let (peer_ae_title, message) = match called_ae_rejection {
+                Some(r) => (
+                    Some(r.calling_ae_title.clone()),
+                    format!(
+                        "association rejected: called AE title {:?} does not match local AE title {:?} (strict called AE check is on)",
+                        r.called_ae_title, local_ae_title
+                    ),
+                ),
+                None => (None, format!("association rejected: {err}")),
+            };
             emit(
                 &app,
                 ActivityEvent {
                     timestamp_ms: Utc::now().timestamp_millis(),
                     direction: Direction::Info,
-                    peer_ae_title: None,
+                    peer_ae_title,
                     peer_host: peer_host.clone(),
                     command: None,
                     status: Status::Error,
-                    message: format!("association rejected: {err}"),
+                    message,
                     association_id: association_id.clone(),
                 },
             );
@@ -3326,10 +3397,7 @@ pub fn scu_get(
                                 other => {
                                     ctx.emit_lifecycle(
                                         Status::Warning,
-                                        format!(
-                                            "unexpected command 0x{:04X} during C-GET",
-                                            other
-                                        ),
+                                        format!("unexpected command 0x{:04X} during C-GET", other),
                                     );
                                 }
                             }
@@ -3400,16 +3468,11 @@ pub fn scu_get(
                                     }],
                                 })
                                 .map_err(|e| {
-                                    AppError::Internal(format!(
-                                        "SCU get send C-STORE-RSP: {e}"
-                                    ))
+                                    AppError::Internal(format!("SCU get send C-STORE-RSP: {e}"))
                                 })?;
                             ctx.emit_outbound(
                                 "C-STORE-RSP",
-                                format!(
-                                    "sop {sop_instance_uid} status 0x{:04X}",
-                                    ingest_status
-                                ),
+                                format!("sop {sop_instance_uid} status 0x{:04X}", ingest_status),
                             );
                         }
                     }
@@ -3445,9 +3508,7 @@ pub fn scu_get(
 
     let label = match final_status {
         STATUS_SUCCESS => "Success".to_string(),
-        STATUS_WARNING_SUBOPS_COMPLETE_WITH_FAILURES => {
-            "Warning (sub-op failures)".to_string()
-        }
+        STATUS_WARNING_SUBOPS_COMPLETE_WITH_FAILURES => "Warning (sub-op failures)".to_string(),
         STATUS_FAILED_UNABLE_TO_PROCESS => "Failed: Unable to Process".to_string(),
         other => format!("status 0x{:04X}", other),
     };
@@ -3805,6 +3866,56 @@ fn scan_store_file(path: &Path) -> Result<RetrieveInstance, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn policy(strict: bool) -> CalledAePolicy {
+        CalledAePolicy {
+            strict,
+            rejection: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    #[test]
+    fn called_ae_policy_off_accepts_any_called_ae() {
+        let p = policy(false);
+        assert!(p
+            .check_access("NIGHTOWL2", "BOUNCE", "NIGHTOWL", None)
+            .is_ok());
+        assert!(p.rejection.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn called_ae_policy_strict_accepts_matching_called_ae_ignoring_padding() {
+        let p = policy(true);
+        assert!(p
+            .check_access("NIGHTOWL", "BOUNCE", "NIGHTOWL", None)
+            .is_ok());
+        assert!(p
+            .check_access("NIGHTOWL", "BOUNCE", "NIGHTOWL        ", None)
+            .is_ok());
+        assert!(p.rejection.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn called_ae_policy_strict_rejects_mismatch_and_records_titles() {
+        let p = policy(true);
+        let result = p.check_access("NIGHTOWL2", "BOUNCETEST ", "NIGHTOWL", None);
+        assert_eq!(
+            result,
+            Err(AssociationRJServiceUserReason::CalledAETitleNotRecognized)
+        );
+        assert_eq!(
+            *p.rejection.lock().unwrap(),
+            Some(CalledAeRejection {
+                calling_ae_title: "BOUNCETEST".to_string(),
+                called_ae_title: "NIGHTOWL".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn called_ae_match_is_case_sensitive() {
+        assert!(!called_ae_matches("NIGHTOWL", "nightowl"));
+    }
 
     #[test]
     fn c_echo_rsp_round_trips_through_implicit_vr_le() {

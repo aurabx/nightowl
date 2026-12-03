@@ -15,7 +15,7 @@ const INPUT_CLASS =
 
 /**
  * Settings owns the DICOM identity fields (local AE Title, listen port,
- * store directory). The MCP server lives on its own tab (`McpPage`) and
+ * strict called AE check, store directory). The MCP server lives on its own tab (`McpPage`) and
  * is responsible for the `mcp` block of `AppConfig`. This page never
  * mutates `draft.mcp` — it copies whatever was loaded from disk back
  * unchanged on save, so a `saveConfig` from here cannot accidentally
@@ -44,6 +44,7 @@ export function SettingsPage() {
     return (
       loaded.local_ae_title !== draft.local_ae_title ||
       loaded.listen_port !== draft.listen_port ||
+      loaded.strict_called_ae !== draft.strict_called_ae ||
       loaded.store_dir !== draft.store_dir
     );
   }, [loaded, draft]);
@@ -140,6 +141,25 @@ export function SettingsPage() {
             }
           />
         </Field>
+
+        <div>
+          <label className="flex items-center gap-2 text-sm text-slate-200">
+            <input
+              type="checkbox"
+              checked={draft.strict_called_ae}
+              onChange={(e) =>
+                setDraft({ ...draft, strict_called_ae: e.target.checked })
+              }
+            />
+            Require matching called AE Title
+          </label>
+          <p className="mt-1 text-xs text-slate-500">
+            Reject inbound associations addressed to any AE Title other than
+            the Local AE Title above. Off by default, so NightOwl answers to
+            any called AE Title. Turn on to catch a peer that has NightOwl's
+            AE Title wrong.
+          </p>
+        </div>
 
         <Field
           label="Store directory"

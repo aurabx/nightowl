@@ -14,6 +14,7 @@ export interface McpConfig {
 export interface AppConfig {
   local_ae_title: string;
   listen_port: number;
+  strict_called_ae: boolean;
   store_dir: string;
   mcp: McpConfig;
 }

@@ -133,8 +133,8 @@ fn mcp_status(state: State<'_, AppState>) -> Result<McpStatus, AppError> {
 /// required (M15).
 ///
 /// Rebind triggers:
-/// - SCP listener: `local_ae_title`, `listen_port`, or `store_dir`
-///   changed. The new bind is pre-validated (when the port also
+/// - SCP listener: `local_ae_title`, `listen_port`, `store_dir` or
+///   `strict_called_ae` changed. The new bind is pre-validated (when the port also
 ///   changed) before the old listener is torn down, so a port that is
 ///   already in use surfaces as a save error without leaving the user
 ///   without a listener.
@@ -165,6 +165,7 @@ fn save_config(
     if cfg.local_ae_title != old_cfg.local_ae_title
         || cfg.listen_port != old_cfg.listen_port
         || cfg.store_dir != old_cfg.store_dir
+        || cfg.strict_called_ae != old_cfg.strict_called_ae
     {
         // SCP rebind failure is fatal to the save: without a listener
         // the app is non-functional for inbound DICOM, and the user
@@ -225,6 +226,7 @@ fn rebind_scp(
         peers,
         local_ae_title: cfg.local_ae_title.clone(),
         worklist,
+        strict_called_ae: cfg.strict_called_ae,
     });
 
     let old = {
@@ -700,6 +702,7 @@ fn try_setup(app: &mut tauri::App) -> Result<(), AppError> {
         peers: peers.clone(),
         local_ae_title: cfg.local_ae_title.clone(),
         worklist: worklist.clone(),
+        strict_called_ae: cfg.strict_called_ae,
     });
     let listener = start_listener(
         cfg.listen_port,
