@@ -4,6 +4,7 @@ import {
   Database,
   FileSearch,
   Info,
+  LayoutDashboard,
   Network,
   Plug,
   Send,
@@ -15,6 +16,7 @@ import type { ComponentType, SVGProps } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 
 export type PageId =
+  | "overview"
   | "peers"
   | "scu"
   | "activity"
@@ -33,6 +35,7 @@ interface SidebarItem {
 }
 
 const ITEMS: ReadonlyArray<SidebarItem> = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "peers", label: "Peers", icon: Network },
   { id: "scu", label: "SCU", icon: Send },
   { id: "activity", label: "Activity", icon: Activity },

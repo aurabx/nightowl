@@ -11,7 +11,6 @@ import {
   Search,
   TriangleAlert,
 } from "lucide-react";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   type ActivityDirection,
   type ActivityEvent,
@@ -23,6 +22,7 @@ import {
 } from "../lib/api";
 import { Select } from "../components/Select";
 import { Pagination } from "../components/Pagination";
+import { useActivityStream } from "../lib/useActivityStream";
 
 const PAGE_SIZE = 50;
 
@@ -146,33 +146,23 @@ export function ActivityPage() {
   // Subscribe once to the live `activity` stream. On page 0 we splice
   // the new event into the visible list (and bump total); on later
   // pages we just count it for the "N new events" banner.
-  useEffect(() => {
-    let unlisten: UnlistenFn | null = null;
-    listen<ActivityEvent>("activity", (e) => {
-      if (pausedRef.current) return;
-      const onFirstPage = pageRef.current === 0;
-      if (onFirstPage) {
-        setEvents((prev) => {
-          if (prev.length && prev[0].id === e.payload.id) return prev;
-          const next = [e.payload, ...prev];
-          // Keep the page size honoured — we'd otherwise grow without
-          // bound when many events arrive between fetches.
-          return next.length > PAGE_SIZE ? next.slice(0, PAGE_SIZE) : next;
-        });
-        setTotal((n) => n + 1);
-      } else {
-        setNewSincePage1((n) => n + 1);
-        setTotal((n) => n + 1);
-      }
-    })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch((err) => setError(formatError(err)));
-    return () => {
-      unlisten?.();
-    };
-  }, []);
+  useActivityStream((event) => {
+    if (pausedRef.current) return;
+    const onFirstPage = pageRef.current === 0;
+    if (onFirstPage) {
+      setEvents((prev) => {
+        if (prev.length && prev[0].id === event.id) return prev;
+        const next = [event, ...prev];
+        // Keep the page size honoured — we'd otherwise grow without
+        // bound when many events arrive between fetches.
+        return next.length > PAGE_SIZE ? next.slice(0, PAGE_SIZE) : next;
+      });
+      setTotal((n) => n + 1);
+    } else {
+      setNewSincePage1((n) => n + 1);
+      setTotal((n) => n + 1);
+    }
+  }, setError);
 
   const handleClear = async () => {
     // First click: arm the confirmation. Second click within 4 seconds:

@@ -22,7 +22,7 @@ use core::activity::{ActivityFilter, ActivityLog, ActivityPage};
 use core::config::{load_or_default, save, AppConfig};
 use core::dimse::{
     scu_echo, scu_find, scu_get, scu_move, scu_store, start_listener, ListenerHandle, QrRoot,
-    ScpContext, ScuEchoResult, ScuFindResult, ScuGetResult, ScuMoveResult, ScuQueryKeys,
+    ScpContext, ScpStatus, ScuEchoResult, ScuFindResult, ScuGetResult, ScuMoveResult, ScuQueryKeys,
     ScuStoreOutcome, TauriEmitter,
 };
 use core::error::AppError;
@@ -126,6 +126,19 @@ fn mcp_status(state: State<'_, AppState>) -> Result<McpStatus, AppError> {
         .lock()
         .map_err(|_| AppError::Internal("mcp mutex poisoned".to_string()))?;
     Ok(guard.status())
+}
+
+/// Reports whether the SCP listener is held and on which port. The
+/// Overview page reads it on mount. A missing listener means the last
+/// rebind failed, and the user must save a working config to restore it.
+#[tauri::command]
+fn scp_status(state: State<'_, AppState>) -> Result<ScpStatus, AppError> {
+    let ae_title = read_config(&state)?.local_ae_title;
+    let guard = state
+        .listener
+        .lock()
+        .map_err(|_| AppError::Internal("listener mutex poisoned".to_string()))?;
+    Ok(core::dimse::scp_status(guard.as_ref(), &ae_title))
 }
 
 /// Validates the new config, persists it to disk, swaps the in-memory
@@ -924,6 +937,7 @@ pub fn run() {
             get_config,
             save_config,
             mcp_status,
+            scp_status,
             rescan_store,
             read_dicom_file,
             list_studies,

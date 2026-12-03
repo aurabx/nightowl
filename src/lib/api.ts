@@ -128,6 +128,19 @@ export function saveConfig(cfg: AppConfig): Promise<AppConfig> {
   return invoke<AppConfig>("save_config", { cfg });
 }
 
+// --- SCP status (Overview) -------------------------------------------
+
+/** Mirrors `core::dimse::ScpStatus`. `bind_port` is null when no listener is held. */
+export interface ScpStatus {
+  listening: boolean;
+  bind_port: number | null;
+  ae_title: string;
+}
+
+export function scpStatus(): Promise<ScpStatus> {
+  return invoke<ScpStatus>("scp_status");
+}
+
 // --- MCP server (M24) ------------------------------------------------
 
 /** Discriminated union mirroring `core::mcp::McpStatus`. */

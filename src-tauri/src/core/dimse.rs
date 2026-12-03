@@ -400,6 +400,28 @@ impl ListenerHandle {
     }
 }
 
+/// Snapshot of the SCP listener for the Overview page.
+///
+/// `listening` is false when no listener is held. `rebind_scp` clears the
+/// held listener when a rebind fails. `bind_port` is set only while
+/// listening.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScpStatus {
+    pub listening: bool,
+    pub bind_port: Option<u16>,
+    pub ae_title: String,
+}
+
+/// Builds an `ScpStatus` from the held listener, if any, and the
+/// configured AE Title.
+pub fn scp_status(listener: Option<&ListenerHandle>, ae_title: &str) -> ScpStatus {
+    ScpStatus {
+        listening: listener.is_some(),
+        bind_port: listener.map(ListenerHandle::bind_port),
+        ae_title: ae_title.to_string(),
+    }
+}
+
 /// Binds a TCP listener on `0.0.0.0:<port>` and spawns a thread that
 /// accepts and services associations until shutdown.
 ///
@@ -3866,6 +3888,19 @@ fn scan_store_file(path: &Path) -> Result<RetrieveInstance, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scp_status_reports_not_listening_when_no_listener_is_held() {
+        let status = scp_status(None, "NIGHTOWL");
+        assert_eq!(
+            status,
+            ScpStatus {
+                listening: false,
+                bind_port: None,
+                ae_title: "NIGHTOWL".to_string(),
+            }
+        );
+    }
 
     fn policy(strict: bool) -> CalledAePolicy {
         CalledAePolicy {
