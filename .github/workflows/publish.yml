@@ -1,12 +1,13 @@
 name: "publish"
 
 # Builds + signs NightOwl for macOS (arm64 + intel), Linux, and Windows
-# whenever main moves, and uploads to a draft GitHub release named after
-# the version in src-tauri/tauri.conf.json.
+# whenever a `v*` tag is pushed, and uploads to a draft GitHub release
+# named after the version in src-tauri/tauri.conf.json.
 #
-# Tag scheme: plain semver (v0.1.0, v0.2.0, ...). To cut a real release,
-# bump `"version"` in src-tauri/tauri.conf.json, push to main, then go
-# to GitHub Releases and publish the draft this workflow creates.
+# Tag scheme: v-prefixed semver (v0.1.0, v0.2.0, ...). To cut a real release,
+# bump `"version"` in src-tauri/tauri.conf.json, commit, then push a tag
+# `v<version>` on that commit. Then go to GitHub Releases and publish the
+# draft this workflow creates.
 #
 # Apple Developer signing uses the same organisation-level secrets as
 # the sibling Bounce app (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
@@ -15,8 +16,8 @@ name: "publish"
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
