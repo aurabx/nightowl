@@ -1,13 +1,14 @@
 name: "publish"
 
 # Builds + signs NightOwl for macOS (arm64 + intel), Linux, and Windows
-# whenever a `v*` tag is pushed, and uploads to a draft GitHub release
-# named after the version in src-tauri/tauri.conf.json.
+# whenever a `v*` tag is pushed. Uploads the bundles to a GitHub release
+# named after the version in src-tauri/tauri.conf.json, then publishes it.
+# The release notes are the matching `## [<version>]` section of CHANGELOG.md.
 #
-# Tag scheme: v-prefixed semver (v0.1.0, v0.2.0, ...). To cut a real release,
-# bump `"version"` in src-tauri/tauri.conf.json, commit, then push a tag
-# `v<version>` on that commit. Then go to GitHub Releases and publish the
-# draft this workflow creates.
+# Tag scheme: v-prefixed semver (v0.1.0, v0.2.0, ...). To cut a release,
+# bump `"version"` in src-tauri/tauri.conf.json, add the `## [<version>]`
+# section to CHANGELOG.md, commit, then push a tag `v<version>` on that
+# commit. The workflow fails if the changelog section is missing.
 #
 # Apple Developer signing uses the same organisation-level secrets as
 # the sibling Bounce app (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
@@ -35,6 +36,7 @@ jobs:
       release_id: ${{ steps.get_or_create_release.outputs.release_id }}
       release_upload_url: ${{ steps.get_or_create_release.outputs.release_upload_url }}
       tag_name: ${{ steps.get_or_create_release.outputs.tag_name }}
+      notes: ${{ steps.get_notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v6
 
@@ -45,6 +47,32 @@ jobs:
           TAG_NAME="v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Extract release notes from CHANGELOG.md
+        id: get_notes
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          # Copy the body of the "## [<version>]" section, without its heading.
+          # Fail when the section is missing or empty, so a release never ships
+          # without notes.
+          awk -v ver="$VERSION" '
+            BEGIN { want = "## [" ver "]"; blanks = 0; started = 0 }
+            index($0, want) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^[[:space:]]*$/ { blanks++; next }
+            found { if (started) { for (i = 0; i < blanks; i++) print "" }; blanks = 0; started = 1; print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "::error::CHANGELOG.md has no notes under ## [$VERSION]"
+            exit 1
+          fi
+          DELIM="NOTES_$(openssl rand -hex 8)"
+          {
+            echo "notes<<$DELIM"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Get or create release
         id: get_or_create_release
@@ -66,8 +94,8 @@ jobs:
 
           if [ -z "$RELEASE_ID" ]; then
             echo "Creating a new draft release for $TAG_NAME..."
-            BODY=$(jq -nc --arg tag "$TAG_NAME" \
-              '{tag_name:$tag, name:$tag, body:"See the assets to download this version and install.", draft:true}')
+            BODY=$(jq -nc --arg tag "$TAG_NAME" --rawfile notes "$RUNNER_TEMP/notes.md" \
+              '{tag_name:$tag, name:$tag, body:$notes, draft:true}')
             RESPONSE=$(curl -s -X POST \
               -H "Authorization: token $GITHUB_TOKEN" \
               -H "Content-Type: application/json" \
@@ -232,3 +260,30 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
+
+  # Last job: publish the draft once every platform build has uploaded its
+  # assets. A failed build leaves the release as a draft.
+  publish-release:
+    needs: [check-or-create-release, publish-tauri]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release with its changelog notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.check-or-create-release.outputs.release_id }}
+          NOTES: ${{ needs.check-or-create-release.outputs.notes }}
+        run: |
+          BODY=$(jq -nc --arg notes "$NOTES" '{draft: false, body: $notes}')
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$BODY" \
+            "https://api.github.com/repos/${REPO}/releases/${RELEASE_ID}")
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Publishing release $RELEASE_ID failed with HTTP $STATUS"
+            exit 1
+          fi
+          echo "Published release $RELEASE_ID"
