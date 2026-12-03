@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-04
+
 ### Added
-- **Require matching called AE Title** setting. When on, NightOwl's DICOM listener rejects any association addressed to an AE Title other than its own Local AE Title, with the standard "called AE title not recognized" reason. The Activity log names the called AE Title that was rejected. The setting is off by default, so NightOwl still answers to any called AE Title unless you turn it on. Use it to catch a peer that has NightOwl's AE Title wrong: without it, C-ECHO and C-FIND succeed and the mismatch only shows when a C-MOVE's return association is refused. The setting is in Settings, `nightowl-cli config show` and the MCP `get_config` tool (`strict_called_ae` in `config.json`).
+- **Require matching called AE Title** setting. When on, NightOwl rejects any association addressed to an AE Title other than its own Local AE Title. The Activity log names the rejected AE Title. Off by default. Turn it on to catch a peer that has NightOwl's AE Title wrong. Set it in Settings, `nightowl-cli config show`, or the MCP `get_config` tool (`strict_called_ae` in `config.json`).
+
+### Changed
+- The minimum supported Rust version is now 1.89 (was 1.77).
+- The `publish` workflow declares least-privilege permissions. A `CODEOWNERS` entry covers `.github/`.
+- The `publish` workflow runs only on `v*` tag pushes. It no longer runs on pushes to `main`.
+
+### Security
+- Bumped `rmcp` from 1.7 to 3.9 and `rusqlite` from 0.39 to 0.41. The MCP tool surface is unchanged.
+- Bumped `vite` from 7.3.3 to 7.3.8 to pick up the fix for GHSA-p4f5-76q4-ffq7. Vite is a build-time dependency only.
 
 ## [0.6.2] — 2026-11-22
 
