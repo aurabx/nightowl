@@ -661,6 +661,28 @@ fn delete_worklist_entry(
 // failures), not domain-shaped, and the frontend only renders the
 // message text.
 
+/// Checks GitHub Releases for a newer build. Returns `None` when this build
+/// is current.
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<Option<core::updater::UpdateInfo>, AppError> {
+    core::updater::check(&app).await
+}
+
+/// Reports whether this build can update itself. The frontend skips the
+/// update check when it cannot.
+#[tauri::command]
+fn updates_supported() -> bool {
+    core::updater::updates_supported()
+}
+
+/// Installs the release the user approved and restarts. The frontend calls
+/// this only after the user confirms, because the restart stops the DICOM
+/// listener. Fails if the newest release is no longer `version`.
+#[tauri::command]
+async fn install_update(app: AppHandle, version: String) -> Result<(), AppError> {
+    core::updater::install(&app, &version).await
+}
+
 #[tauri::command]
 fn cli_install_status() -> Result<core::cli_install::CliInstallStatus, String> {
     core::cli_install::status()
@@ -964,7 +986,12 @@ pub fn run() {
         )
         .try_init();
 
+    // reqwest panics when it builds a client without a TLS provider. Install
+    // ring before Tauri starts any network work, so the choice is explicit.
+    core::updater::install_tls_provider();
+
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             if let Err(err) = try_setup(app) {
                 report_setup_failure(app.handle(), &err);
@@ -1005,6 +1032,9 @@ pub fn run() {
             cli_install_status,
             cli_install_install,
             cli_install_uninstall,
+            check_for_update,
+            install_update,
+            updates_supported,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

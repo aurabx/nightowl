@@ -41,6 +41,11 @@ pub enum AppError {
     #[error("tauri error: {0}")]
     Tauri(String),
 
+    /// Failure checking the release manifest for an update, or installing
+    /// one (network, manifest, signature, or install step).
+    #[error("update error: {0}")]
+    Update(String),
+
     /// Failure interacting with the SQLite store index.
     #[error("database error: {0}")]
     Database(String),

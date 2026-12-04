@@ -44,6 +44,14 @@ release:
 - **Linux** — `.AppImage` or `.deb`. Make the AppImage executable and
   run it, or install the `.deb` with `apt`.
 
+NightOwl checks for a new release each time it starts. When one is
+available, a banner offers to install it and restart. You can also
+check from **About**. Installing restarts NightOwl, which stops the
+DICOM listener and any transfer in progress. In-app updates cover the
+macOS app, the Windows installers, and the Linux AppImage. Linux `.deb`
+and `.rpm` installs and development builds do not update in place.
+Download the new release instead.
+
 On first launch, NightOwl creates its configuration directory in the
 platform's standard app-data location and a default store directory at
 `~/dicom-store` (or the equivalent on Windows). The defaults are:

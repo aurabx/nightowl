@@ -14,6 +14,12 @@ name: "publish"
 # the sibling Bounce app (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
 # KEYCHAIN_PASSWORD, APPLE_ID, APPLE_ID_PASSWORD, APPLE_PASSWORD,
 # APPLE_TEAM_ID). Windows and Linux artefacts are unsigned.
+#
+# Every bundle is also signed for the in-app updater with
+# TAURI_SIGNING_PRIVATE_KEY (and its password). The build attaches
+# `latest.json`, the manifest the app reads from
+# .../releases/latest/download/latest.json. The last job checks that
+# the manifest lists all four platforms before it publishes the release.
 
 on:
   push:
@@ -252,6 +258,10 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ env.CERT_ID }}
+          # Signs the updater bundles. The app rejects any update whose
+          # signature does not match the public key in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.check-or-create-release.outputs.tag_name }}
           releaseName: "v__VERSION__"
@@ -269,6 +279,48 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      # Each platform job merges its entry into latest.json after it
+      # uploads. Two jobs that finish close together can overwrite each
+      # other's entry. A release without an entry for a platform never
+      # updates that platform, so check the merged file before publishing.
+      - name: Check the updater manifest matches the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.check-or-create-release.outputs.release_id }}
+        run: |
+          RELEASE=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
+            "https://api.github.com/repos/${REPO}/releases/${RELEASE_ID}")
+          TAG=$(printf '%s' "$RELEASE" | jq -r '.tag_name')
+          ASSET_URL=$(printf '%s' "$RELEASE" \
+            | jq -r '.assets[] | select(.name == "latest.json") | .url')
+          if [ -z "$ASSET_URL" ] || [ "$ASSET_URL" = "null" ]; then
+            echo "::error::Release $RELEASE_ID has no latest.json asset"
+            exit 1
+          fi
+          MANIFEST=$(curl -sL -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Accept: application/octet-stream" "$ASSET_URL")
+          VERSION=$(printf '%s' "$MANIFEST" | jq -r '.version | ltrimstr("v")')
+          if [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::latest.json is for version $VERSION, but the release tag is $TAG"
+            exit 1
+          fi
+          PREFIX="https://github.com/${REPO}/releases/download/${TAG}/"
+          BAD_URLS=$(printf '%s' "$MANIFEST" \
+            | jq -r --arg prefix "$PREFIX" '.platforms[].url | select(startswith($prefix) | not)')
+          if [ -n "$BAD_URLS" ]; then
+            echo "::error::latest.json has a download URL outside $PREFIX"
+            exit 1
+          fi
+          PLATFORMS=$(printf '%s' "$MANIFEST" | jq -r '.platforms | keys[]')
+          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            if ! printf '%s\n' "$PLATFORMS" | grep -qx "$platform"; then
+              echo "::error::latest.json is missing the $platform entry"
+              exit 1
+            fi
+          done
+          echo "latest.json is for $TAG and lists every platform"
+
       - name: Publish the release with its changelog notes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

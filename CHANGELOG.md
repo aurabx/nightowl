@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Automatic updates.** NightOwl checks GitHub Releases for a newer version each time it starts. When one is found, a banner offers to install it and restart. The **About** page has a **Check for updates** button. Every update must match NightOwl's signing key before it installs. Installing restarts the app, which stops the DICOM listener and any transfer in progress. The in-app update covers the macOS app, the Windows installers, and the Linux AppImage. Linux `.deb` and `.rpm` installs and development builds do not check for updates. Installing checks that the newest release is still the one the banner showed.
+
+### Changed
+- The `publish` workflow signs the updater bundles and attaches `latest.json` to each release. It fails before publishing if `latest.json` omits a platform.
+
 ## [1.0.0] — 2026-12-04
 
 ### Added
