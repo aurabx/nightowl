@@ -138,7 +138,7 @@ impl ActivityLog {
 
         // Periodic trim, off the hot path.
         let n = self.insert_count.fetch_add(1, Ordering::Relaxed);
-        if n % TRIM_INTERVAL == 0 {
+        if n.is_multiple_of(TRIM_INTERVAL) {
             // Lock again briefly — keeps the trim sequential with
             // other inserts but avoids holding the lock across the
             // `insert_count` update.
