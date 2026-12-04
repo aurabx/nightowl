@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 import { findFreePort } from "./dev-port.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const tauriBin = path.join(projectRoot, "node_modules", ".bin", "tauri");
+// Node runs the CLI entry file directly. The .bin/tauri shim cannot be started
+// on Windows without a shell, so spawning it fails with ENOENT there.
+const tauriCli = path.join(projectRoot, "node_modules", "@tauri-apps", "cli", "tauri.js");
 
 async function planInvocation(args) {
   if (args[0] !== "dev") {
@@ -29,10 +31,10 @@ async function planInvocation(args) {
 
 const { args, env } = await planInvocation(process.argv.slice(2));
 
-const child = spawn(tauriBin, args, { stdio: "inherit", env });
+const child = spawn(process.execPath, [tauriCli, ...args], { stdio: "inherit", env });
 
 child.on("error", (error) => {
-  process.stderr.write(`Could not start ${tauriBin}: ${error.message}\n`);
+  process.stderr.write(`Could not start ${tauriCli}: ${error.message}\n`);
   process.exit(1);
 });
 
