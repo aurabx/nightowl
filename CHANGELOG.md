@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-04
+
+### Added
+- **Overview page.** The new default page and first sidebar entry. It shows listener and MCP status, 24-hour activity, a live activity feed, peer echo health, recent studies and today's worklist. It sends no DICOM traffic on load. A first-run checklist shows until a peer exists and a study is indexed.
+
+### Changed
+- The `publish` workflow uses this file's version section as the GitHub release notes. It fails if the section is missing.
+
+### Fixed
+- `make dev` and `make web` pick a free Vite port from 5173 upward instead of failing when 5173 is busy.
+- Debug builds move to a free DICOM or MCP port when the configured one is busy. Release builds never move a port.
+
 ## [0.7.0] — 2026-12-04
 
 ### Added
