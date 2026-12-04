@@ -7,19 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **Automatic updates.** NightOwl checks GitHub Releases for a newer version each time it starts. When one is found, a banner offers to install it and restart. The **About** page has a **Check for updates** button. Every update must match NightOwl's signing key before it installs. Installing restarts the app, which stops the DICOM listener and any transfer in progress. The in-app update covers the macOS app, the Windows installers, and the Linux AppImage. Linux `.deb` and `.rpm` installs and development builds do not check for updates. Installing checks that the newest release is still the one the banner showed.
-
-### Changed
-- The `publish` workflow signs the updater bundles and attaches `latest.json` to each release. It fails before publishing if `latest.json` omits a platform.
-
 ## [1.0.0] — 2026-12-04
 
 ### Added
 - **Overview page.** The new default page and first sidebar entry. It shows listener and MCP status, 24-hour activity, a live activity feed, peer echo health, recent studies and today's worklist. It sends no DICOM traffic on load. A first-run checklist shows until a peer exists and a study is indexed.
+- **Automatic updates.** NightOwl checks GitHub Releases for a newer version when it starts. A banner offers to install it and restart. Nothing installs without a click. Every update must match NightOwl's signing key. The **About** page has a **Check for updates** button. Installing stops the DICOM listener and any running transfer. Linux `.deb` and `.rpm` installs and development builds do not check for updates.
 
 ### Changed
 - The `publish` workflow uses this file's version section as the GitHub release notes. It fails if the section is missing.
+- The `publish` workflow signs the updater bundles and attaches `latest.json` to each release. It fails before publishing if `latest.json` omits a platform.
 
 ### Fixed
 - `make dev` and `make web` pick a free Vite port from 5173 upward instead of failing when 5173 is busy.
