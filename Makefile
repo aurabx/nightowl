@@ -55,7 +55,7 @@ dev: node_modules ## Run the desktop app in dev mode (hot reload).
 
 .PHONY: web
 web: node_modules ## Run the frontend dev server only (no Tauri shell).
-	npm run dev
+	NIGHTOWL_DEV_PORT=$$(node scripts/dev-port.mjs) npm run dev
 
 
 # --- build -------------------------------------------------------------

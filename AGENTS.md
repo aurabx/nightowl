@@ -100,7 +100,7 @@ NightOwl is a desktop application built with Tauri 2, combining a Rust backend w
 - Modify generated files in `src-tauri/gen/` directly
 - Skip type-checking or tests before committing
 - Place business logic in `lib.rs` (it belongs in `core.rs`)
-- Hardcode port numbers (use existing patterns: 5173 for Vite, 11112/11113 for DICOM services)
+- Hardcode port numbers, except as starting points or test defaults (5173 starts the Vite port search in `scripts/dev-port.mjs`; 11112/11113 are DICOM test ports)
 
 **When Stuck:**
 - Check existing code patterns in similar pages/components
