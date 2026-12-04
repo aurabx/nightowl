@@ -21,6 +21,8 @@
 //! - `mcp`      — local Model Context Protocol server (M24) exposing
 //!   read + active SCU tools over Streamable HTTP on
 //!   127.0.0.1, disabled by default.
+//! - `updater`  — checks the signed release manifest for a newer build and
+//!   installs it on the user's request.
 
 pub mod activity;
 pub mod cli_install;
@@ -33,6 +35,7 @@ pub mod paths;
 pub mod peers;
 pub mod ports;
 pub mod store;
+pub mod updater;
 pub mod worklist;
 
 use crate::core::error::AppError;

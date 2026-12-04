@@ -17,6 +17,17 @@ tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
 tauri = { version = "2.11", features = [] }
+# Self-update. Checks the signed `latest.json` on the GitHub release and
+# installs a newer build when the user asks.
+#
+# Pinned to ~2.12: newer releases need Tauri 2.12 or later, and this app is on
+# Tauri 2.11. A plain `cargo update` can move Tauri too, so check the
+# Cargo.lock diff before you commit one.
+tauri-plugin-updater = "~2.12.0"
+# TLS provider for the updater's HTTPS client. Only `ring` is enabled: rustls
+# defaults would also pull in `aws-lc-rs`, which builds AWS-LC from source with
+# cmake.
+rustls = { version = "0.23", default-features = false, features = ["std", "logging", "tls12", "ring"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

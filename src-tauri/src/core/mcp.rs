@@ -1198,6 +1198,9 @@ mod tests {
     /// which is fine — we only exercise the protocol envelope here.
     #[tokio::test]
     async fn end_to_end_initialize_returns_server_info() {
+        // reqwest panics without a rustls provider. `run()` installs one for
+        // the app, so this test needs the same setup.
+        crate::core::updater::install_tls_provider();
         let tmp = std::env::temp_dir().join(format!(
             "nightowl-mcp-e2e-{}",
             std::time::SystemTime::now()

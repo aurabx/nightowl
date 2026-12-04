@@ -28,6 +28,7 @@ export type AppError =
   | { kind: "Tauri"; message: string }
   | { kind: "Database"; message: string }
   | { kind: "DicomParse"; message: string }
+  | { kind: "Update"; message: string }
   | { kind: "Internal"; message: string };
 
 // --- Local store (M2) -------------------------------------------------
@@ -159,6 +160,33 @@ export function ping(): Promise<string> {
 
 export function openUrl(url: string): Promise<void> {
   return invoke<void>("open_url", { url });
+}
+
+// --- App updates ------------------------------------------------------
+
+/** A release newer than the running build. */
+export interface UpdateInfo {
+  current_version: string;
+  version: string;
+}
+
+/** Resolves to `true` when this build can update itself in place. */
+export function updatesSupported(): Promise<boolean> {
+  return invoke<boolean>("updates_supported");
+}
+
+/** Resolves to the newer release, or `null` when this build is the newest. */
+export function checkForUpdate(): Promise<UpdateInfo | null> {
+  return invoke<UpdateInfo | null>("check_for_update");
+}
+
+/**
+ * Downloads, verifies, and installs the release named by `version`, then
+ * restarts the app. Rejects if the newest release is no longer `version`.
+ * The restart ends the process, so the promise does not resolve on success.
+ */
+export function installUpdate(version: string): Promise<void> {
+  return invoke<void>("install_update", { version });
 }
 
 // --- Local store (M2) -------------------------------------------------

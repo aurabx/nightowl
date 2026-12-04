@@ -12,10 +12,14 @@ import { McpPage } from "./pages/Mcp";
 import { CommandLinePage } from "./pages/CommandLine";
 import { SettingsPage } from "./pages/Settings";
 import { AboutPage } from "./pages/About";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useAppUpdate } from "./lib/useAppUpdate";
 
 function App() {
   const [currentPage, setCurrentPage] = useState<PageId>("overview");
   const [pingResult, setPingResult] = useState<string>("(checking IPC...)");
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const update = useAppUpdate();
 
   // Verify the Tauri IPC channel is alive on mount. The backend `ping`
   // command returns "pong"; if anything else shows up we know wiring is
@@ -31,6 +35,15 @@ function App() {
       <Sidebar currentPage={currentPage} onSelect={setCurrentPage} />
       <main className="flex-1 overflow-auto">
         <div className="px-8 py-6">
+          {update.available && update.available.version !== dismissedVersion && (
+            <UpdateBanner
+              update={update.available}
+              busy={update.busy}
+              error={update.installError}
+              onInstall={() => void update.install()}
+              onLater={() => setDismissedVersion(update.available?.version ?? null)}
+            />
+          )}
           {currentPage === "overview" && <OverviewPage onNavigate={setCurrentPage} />}
           {currentPage === "peers" && <PeersPage />}
           {currentPage === "scu" && <ScuPage />}
@@ -41,7 +54,7 @@ function App() {
           {currentPage === "mcp" && <McpPage />}
           {currentPage === "cli" && <CommandLinePage />}
           {currentPage === "settings" && <SettingsPage />}
-          {currentPage === "about" && <AboutPage />}
+          {currentPage === "about" && <AboutPage update={update} />}
         </div>
         <footer className="px-8 py-3 text-xs text-slate-500 border-t border-slate-800">
           IPC self-check: {pingResult}
