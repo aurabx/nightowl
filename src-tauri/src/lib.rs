@@ -61,6 +61,11 @@ struct AppState {
     mcp: Mutex<McpRuntimeState>,
 }
 
+/// Debug builds may move a busy DICOM or MCP port to the next free one, so
+/// `tauri dev` runs beside an installed NightOwl. Release builds never move:
+/// a busy configured port is a startup or save error. See `core::ports`.
+const DEV_PORT_FALLBACK: bool = cfg!(debug_assertions);
+
 // The activity log is managed as its own `Arc<ActivityLog>` (separate
 // from `AppState`) so `dimse::emit` can fetch it from anywhere it has
 // an `AppHandle`, without holding `AppState` for the persist call.
@@ -175,8 +180,9 @@ fn save_config(
         old
     };
 
+    let port_changed = cfg.listen_port != old_cfg.listen_port;
     if cfg.local_ae_title != old_cfg.local_ae_title
-        || cfg.listen_port != old_cfg.listen_port
+        || port_changed
         || cfg.store_dir != old_cfg.store_dir
         || cfg.strict_called_ae != old_cfg.strict_called_ae
     {
@@ -184,11 +190,14 @@ fn save_config(
         // the app is non-functional for inbound DICOM, and the user
         // needs to know immediately so they can revert or pick a
         // different port.
-        rebind_scp(&app, &state, &cfg)?;
+        rebind_scp(&app, &state, &cfg, port_changed)?;
     }
 
-    if cfg.mcp != old_cfg.mcp {
-        rebind_mcp(&app, &state, &cfg);
+    // MCP also restarts on a DICOM port change. Its config snapshot and
+    // its reported bound DICOM port are taken at start, so both go stale
+    // otherwise.
+    if cfg.mcp != old_cfg.mcp || port_changed {
+        rebind_mcp(&app, &state, &cfg, cfg.mcp.port != old_cfg.mcp.port);
     }
 
     Ok(cfg)
@@ -211,15 +220,9 @@ fn rebind_scp(
     app: &AppHandle,
     state: &State<'_, AppState>,
     cfg: &AppConfig,
+    port_changed: bool,
 ) -> Result<(), AppError> {
-    let old_port = {
-        let guard = state
-            .listener
-            .lock()
-            .map_err(|_| AppError::Internal("listener mutex poisoned".to_string()))?;
-        guard.as_ref().map(|l| l.bind_port())
-    };
-    if Some(cfg.listen_port) != old_port {
+    if port_changed {
         try_test_bind(cfg.listen_port)?;
     }
 
@@ -253,19 +256,28 @@ fn rebind_scp(
         old.shutdown();
     }
 
+    // A changed port binds strictly, so a busy port surfaces as a save error.
+    // An unchanged port may fall back in debug builds.
     let new_listener = start_listener(
         cfg.listen_port,
         cfg.local_ae_title.clone(),
         app.clone(),
         scp,
+        DEV_PORT_FALLBACK && !port_changed,
     )?;
+    let bound_port = new_listener.bind_port();
 
     let mut guard = state
         .listener
         .lock()
         .map_err(|_| AppError::Internal("listener mutex poisoned".to_string()))?;
     *guard = Some(new_listener);
-    tracing::info!(port = cfg.listen_port, ae = %cfg.local_ae_title, "SCP rebound");
+    tracing::info!(
+        configured = cfg.listen_port,
+        bound = bound_port,
+        ae = %cfg.local_ae_title,
+        "SCP rebound"
+    );
     Ok(())
 }
 
@@ -273,7 +285,7 @@ fn rebind_scp(
 /// when the new config has it enabled. Errors are absorbed into
 /// `McpRuntimeState::Failed` rather than propagated — see the
 /// `save_config` doc comment.
-fn rebind_mcp(app: &AppHandle, state: &State<'_, AppState>, cfg: &AppConfig) {
+fn rebind_mcp(app: &AppHandle, state: &State<'_, AppState>, cfg: &AppConfig, port_changed: bool) {
     let old = {
         let mut guard = match state.mcp.lock() {
             Ok(g) => g,
@@ -292,7 +304,14 @@ fn rebind_mcp(app: &AppHandle, state: &State<'_, AppState>, cfg: &AppConfig) {
     }
 
     let new_state = if cfg.mcp.enabled {
-        match build_and_start_mcp(app, state.index.clone(), cfg) {
+        let started = scp_bound_port(state).and_then(|dicom_port| {
+            let options = mcp::ServeOptions {
+                allow_fallback: DEV_PORT_FALLBACK && !port_changed,
+                dicom_port,
+            };
+            build_and_start_mcp(app, state.index.clone(), cfg, options)
+        });
+        match started {
             Ok(handle) => McpRuntimeState::Running(handle),
             Err(reason) => {
                 tracing::error!(error = %reason, port = cfg.mcp.port, "MCP rebind failed");
@@ -308,6 +327,20 @@ fn rebind_mcp(app: &AppHandle, state: &State<'_, AppState>, cfg: &AppConfig) {
     }
 }
 
+/// Returns the port the running SCP listener holds. It can differ from
+/// `listen_port` after a debug-build fallback. Errors rather than guessing,
+/// so MCP never reports a DICOM port the SCP does not hold.
+fn scp_bound_port(state: &State<'_, AppState>) -> Result<u16, String> {
+    let guard = state
+        .listener
+        .lock()
+        .map_err(|_| "listener mutex poisoned".to_string())?;
+    guard
+        .as_ref()
+        .map(|listener| listener.bind_port())
+        .ok_or_else(|| "no SCP listener is running".to_string())
+}
+
 /// Fetches the Arc-shared stores from Tauri-managed state and starts a
 /// fresh MCP server. Errors are stringified for storage in
 /// `McpRuntimeState::Failed`.
@@ -315,6 +348,7 @@ fn build_and_start_mcp(
     app: &AppHandle,
     index: Arc<Index>,
     cfg: &AppConfig,
+    options: mcp::ServeOptions,
 ) -> Result<mcp::ServerHandle, String> {
     let activity = app
         .try_state::<Arc<ActivityLog>>()
@@ -338,6 +372,7 @@ fn build_and_start_mcp(
         peers,
         worklist,
         activity,
+        options,
     ))
     .map_err(|e| e.to_string())
 }
@@ -722,6 +757,7 @@ fn try_setup(app: &mut tauri::App) -> Result<(), AppError> {
         cfg.local_ae_title.clone(),
         handle.clone(),
         scp,
+        DEV_PORT_FALLBACK,
     )?;
 
     // M24: start the local MCP server when enabled. Treated as
@@ -729,6 +765,10 @@ fn try_setup(app: &mut tauri::App) -> Result<(), AppError> {
     // a busy port does not block app launch the way an SCP
     // bind failure does.
     let mcp_state = if cfg.mcp.enabled {
+        let options = mcp::ServeOptions {
+            allow_fallback: DEV_PORT_FALLBACK,
+            dicom_port: listener.bind_port(),
+        };
         match tauri::async_runtime::block_on(mcp::start_server(
             Some(handle.clone()),
             cfg.clone(),
@@ -736,6 +776,7 @@ fn try_setup(app: &mut tauri::App) -> Result<(), AppError> {
             peers.clone(),
             worklist.clone(),
             activity.clone(),
+            options,
         )) {
             Ok(h) => McpRuntimeState::Running(h),
             Err(err) => {

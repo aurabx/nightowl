@@ -46,6 +46,7 @@ use super::dimse::{self, QrRoot, ScuQueryKeys};
 use super::error::AppError;
 use super::inspect::read_dicom_properties;
 use super::peers::{NewPeer, PeerStore, UpdatePeer};
+use super::ports;
 use super::store::{FindLevel, Index};
 use super::worklist::WorklistStore;
 
@@ -84,6 +85,16 @@ impl ServerHandle {
     }
 }
 
+/// Port policy for one `start_server` call.
+///
+/// `dicom_port` is the SCP port that is actually bound. The MCP server
+/// never falls back onto it.
+pub struct ServeOptions {
+    /// True in debug builds only. See `lib.rs::DEV_PORT_FALLBACK`.
+    pub allow_fallback: bool,
+    pub dicom_port: u16,
+}
+
 /// Runtime state of the MCP server, held by the Tauri-managed
 /// `AppState`. The serialisable projection used by the frontend is
 /// `McpStatus` below.
@@ -106,7 +117,7 @@ pub enum McpRuntimeState {
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum McpStatus {
     Disabled,
-    Running { bind_addr: String },
+    Running { bind_addr: String, bind_port: u16 },
     Failed { reason: String },
 }
 
@@ -116,6 +127,7 @@ impl McpRuntimeState {
             McpRuntimeState::Disabled => McpStatus::Disabled,
             McpRuntimeState::Running(handle) => McpStatus::Running {
                 bind_addr: handle.bind_addr.to_string(),
+                bind_port: handle.bind_addr.port(),
             },
             McpRuntimeState::Failed(reason) => McpStatus::Failed {
                 reason: reason.clone(),
@@ -279,16 +291,21 @@ pub struct DeletePeerResult {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicConfig {
     pub local_ae_title: String,
+    /// Port from `config.json`.
     pub listen_port: u16,
+    /// Port the SCP is bound to. Differs from `listen_port` only when a
+    /// debug build moved a busy port.
+    pub bound_listen_port: u16,
     pub strict_called_ae: bool,
     pub store_dir: PathBuf,
 }
 
-impl From<&AppConfig> for PublicConfig {
-    fn from(cfg: &AppConfig) -> Self {
+impl PublicConfig {
+    pub fn new(cfg: &AppConfig, bound_listen_port: u16) -> Self {
         Self {
             local_ae_title: cfg.local_ae_title.clone(),
             listen_port: cfg.listen_port,
+            bound_listen_port,
             strict_called_ae: cfg.strict_called_ae,
             store_dir: cfg.store_dir.clone(),
         }
@@ -322,6 +339,9 @@ pub struct NightowlMcp {
     peers: Arc<PeerStore>,
     worklist: Arc<WorklistStore>,
     activity: Arc<ActivityLog>,
+    /// DICOM SCP port bound when this server started. Reported by
+    /// `get_config` next to the configured port.
+    dicom_port: u16,
     /// Populated by the `#[tool_router]` macro and consumed by the
     /// `#[tool_handler]` impl below. The dead-code analyser does not
     /// see the macro-generated use site.
@@ -338,6 +358,7 @@ impl NightowlMcp {
         peers: Arc<PeerStore>,
         worklist: Arc<WorklistStore>,
         activity: Arc<ActivityLog>,
+        dicom_port: u16,
     ) -> Self {
         Self {
             app,
@@ -346,6 +367,7 @@ impl NightowlMcp {
             peers,
             worklist,
             activity,
+            dicom_port,
             tool_router: Self::tool_router(),
         }
     }
@@ -367,10 +389,10 @@ impl NightowlMcp {
     // ----- Read tools (11) -----
 
     #[tool(
-        description = "Return NightOwl's effective configuration: local AE Title, DICOM listen port, store directory. Does NOT include the MCP server's own settings."
+        description = "Return NightOwl's effective configuration: local AE Title, DICOM listen port (configured and bound), store directory. Does NOT include the MCP server's own settings."
     )]
     fn get_config(&self) -> Result<CallToolResult, McpError> {
-        ok_json(&PublicConfig::from(&self.config))
+        ok_json(&PublicConfig::new(&self.config, self.dicom_port))
     }
 
     #[tool(
@@ -691,12 +713,18 @@ pub async fn start_server(
     peers: Arc<PeerStore>,
     worklist: Arc<WorklistStore>,
     activity: Arc<ActivityLog>,
+    options: ServeOptions,
 ) -> Result<ServerHandle, AppError> {
-    let addr: SocketAddr = format!("127.0.0.1:{}", config.mcp.port)
-        .parse()
-        .map_err(|e| AppError::Internal(format!("mcp bind address parse: {e}")))?;
-
-    let prototype = NightowlMcp::new(app, config, index, peers, worklist, activity);
+    let configured_port = config.mcp.port;
+    let prototype = NightowlMcp::new(
+        app,
+        config,
+        index,
+        peers,
+        worklist,
+        activity,
+        options.dicom_port,
+    );
 
     let service = StreamableHttpService::new(
         move || Ok(prototype.clone()),
@@ -706,10 +734,35 @@ pub async fn start_server(
 
     let router = axum::Router::new().nest_service("/mcp", service);
 
-    let listener = TcpListener::bind(addr)
-        .await
-        .map_err(|e| AppError::Internal(format!("mcp bind {addr} failed: {e}")))?;
-    let bind_addr = listener.local_addr().unwrap_or(addr);
+    let candidates = ports::candidate_ports(
+        configured_port,
+        options.allow_fallback,
+        &[options.dicom_port],
+    );
+    let (std_listener, bound_port) = ports::bind_first_free(&candidates, |port| {
+        std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+    })
+    .map_err(|e| {
+        AppError::Internal(format!(
+            "mcp bind 127.0.0.1:{configured_port}{}: {e}",
+            ports::tried_note(&candidates)
+        ))
+    })?;
+    if bound_port != configured_port {
+        tracing::warn!(
+            configured = configured_port,
+            bound = bound_port,
+            "MCP configured port was busy; bound the next free port"
+        );
+    }
+    std_listener
+        .set_nonblocking(true)
+        .map_err(|e| AppError::Internal(format!("mcp set_nonblocking: {e}")))?;
+    let listener = TcpListener::from_std(std_listener)
+        .map_err(|e| AppError::Internal(format!("mcp listener from_std: {e}")))?;
+    let bind_addr = listener
+        .local_addr()
+        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], bound_port)));
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let serve_task = tokio::spawn(async move {
@@ -843,7 +896,7 @@ mod tests {
     #[test]
     fn public_config_drops_mcp_block() {
         let cfg = AppConfig::default_with_home(Path::new("/tmp"));
-        let public = PublicConfig::from(&cfg);
+        let public = PublicConfig::new(&cfg, cfg.listen_port);
         let json = serde_json::to_string(&public).unwrap();
         assert!(!json.contains("mcp"));
         assert!(json.contains("local_ae_title"));
@@ -872,8 +925,66 @@ mod tests {
                 .expect("open activity"),
         );
         let cfg = AppConfig::default_with_home(dir.path());
-        let mcp = NightowlMcp::new(None, cfg, index, peers, worklist, activity);
+        let dicom_port = cfg.listen_port;
+        let mcp = NightowlMcp::new(None, cfg, index, peers, worklist, activity, dicom_port);
         (dir, mcp)
+    }
+
+    /// Holds a busy port, then starts the MCP server configured on it with
+    /// fallback allowed. The DICOM port is set to the next port, so the
+    /// fallback must skip it. Checks the server moves into the span and
+    /// reports the port it bound.
+    #[tokio::test]
+    async fn start_server_moves_past_a_busy_port_when_fallback_allowed() {
+        let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("hold an ephemeral port");
+        let busy = holder.local_addr().expect("holder address").port();
+        let dicom_port = busy + 1;
+
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let index = std::sync::Arc::new(
+            crate::core::store::Index::open(&tmp.path().join("store.sqlite")).expect("open index"),
+        );
+        let peers = std::sync::Arc::new(
+            crate::core::peers::PeerStore::open(&tmp.path().join("peers.json"))
+                .expect("open peers"),
+        );
+        let worklist = std::sync::Arc::new(
+            crate::core::worklist::WorklistStore::open(&tmp.path().join("worklist.sqlite"))
+                .expect("open worklist"),
+        );
+        let activity = std::sync::Arc::new(
+            crate::core::activity::ActivityLog::open(&tmp.path().join("activity.sqlite"))
+                .expect("open activity"),
+        );
+
+        let mut cfg = AppConfig::default_with_home(tmp.path());
+        cfg.mcp = crate::core::config::McpConfig {
+            enabled: true,
+            port: busy,
+        };
+
+        let handle = start_server(
+            None,
+            cfg,
+            index,
+            peers,
+            worklist,
+            activity,
+            ServeOptions {
+                allow_fallback: true,
+                dicom_port,
+            },
+        )
+        .await
+        .expect("start_server moves past the busy port");
+
+        let bound = handle.bind_addr.port();
+        assert!(
+            bound > busy && bound <= busy + crate::core::ports::FALLBACK_SPAN,
+            "bound {bound} is outside the fallback span after busy {busy}"
+        );
+        assert_ne!(bound, dicom_port, "fallback must skip the DICOM port");
+        handle.shutdown().await;
     }
 
     /// Extracts and parses the JSON text body of a successful tool call
@@ -1119,9 +1230,21 @@ mod tests {
             port: 0,
         };
 
-        let handle = start_server(None, cfg, index, peers, worklist, activity)
-            .await
-            .expect("start_server");
+        let dicom_port = cfg.listen_port;
+        let handle = start_server(
+            None,
+            cfg,
+            index,
+            peers,
+            worklist,
+            activity,
+            ServeOptions {
+                allow_fallback: false,
+                dicom_port,
+            },
+        )
+        .await
+        .expect("start_server");
         let bind = handle.bind_addr;
 
         // JSON-RPC initialize. The protocol version is the original MCP

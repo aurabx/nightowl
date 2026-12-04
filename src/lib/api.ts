@@ -146,7 +146,7 @@ export function scpStatus(): Promise<ScpStatus> {
 /** Discriminated union mirroring `core::mcp::McpStatus`. */
 export type McpStatus =
   | { state: "disabled" }
-  | { state: "running"; bind_addr: string }
+  | { state: "running"; bind_addr: string; bind_port: number }
   | { state: "failed"; reason: string };
 
 export function mcpStatus(): Promise<McpStatus> {

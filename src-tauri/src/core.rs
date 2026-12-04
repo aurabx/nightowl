@@ -31,6 +31,7 @@ pub mod inspect;
 pub mod mcp;
 pub mod paths;
 pub mod peers;
+pub mod ports;
 pub mod store;
 pub mod worklist;
 

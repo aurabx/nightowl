@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::ports;
 use chrono::Utc;
 use dicom_core::value::{DataSetSequence, Value};
 use dicom_core::Length;
@@ -430,15 +431,33 @@ pub fn scp_status(listener: Option<&ListenerHandle>, ae_title: &str) -> ScpStatu
 /// association thread; `dicom-ul`'s server API is synchronous, so a
 /// thread-per-association is the simple correct choice for a dev tool
 /// that does not expect more than a few concurrent peers.
+///
+/// `allow_fallback` lets a busy `port` move to a later free one. The port
+/// actually bound is returned in the handle's `bind_port`.
 pub fn start_listener(
     port: u16,
     local_ae_title: String,
     app: AppHandle,
     scp: Arc<ScpContext>,
+    allow_fallback: bool,
 ) -> Result<ListenerHandle, AppError> {
-    let bind = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener =
-        TcpListener::bind(bind).map_err(|e| AppError::Io(format!("bind {bind}: {e}")))?;
+    let candidates = ports::candidate_ports(port, allow_fallback, &[]);
+    let (listener, bound) = ports::bind_first_free(&candidates, |candidate| {
+        TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], candidate)))
+    })
+    .map_err(|e| {
+        AppError::Io(format!(
+            "bind 0.0.0.0:{port}{}: {e}",
+            ports::tried_note(&candidates)
+        ))
+    })?;
+    if bound != port {
+        tracing::warn!(
+            configured = port,
+            bound,
+            "configured DICOM port is busy; listening on the next free port"
+        );
+    }
     listener
         .set_nonblocking(false)
         .map_err(|e| AppError::Io(e.to_string()))?;

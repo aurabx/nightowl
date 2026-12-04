@@ -6,6 +6,7 @@ import {
   getConfig,
   isAppError,
   saveConfig,
+  scpStatus,
 } from "../lib/api";
 import { Field } from "../components/Field";
 
@@ -29,6 +30,15 @@ export function SettingsPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  // Port the SCP listener is bound to. Differs from the saved listen port
+  // only when a debug build moved a busy port.
+  const [boundPort, setBoundPort] = useState<number | null>(null);
+
+  const refreshBoundPort = () => {
+    scpStatus()
+      .then((status) => setBoundPort(status.bind_port))
+      .catch(() => setBoundPort(null));
+  };
 
   useEffect(() => {
     getConfig()
@@ -37,6 +47,7 @@ export function SettingsPage() {
         setDraft(cfg);
       })
       .catch((err) => setLoadError(formatError(err)));
+    refreshBoundPort();
   }, []);
 
   const dirty = useMemo(() => {
@@ -59,6 +70,7 @@ export function SettingsPage() {
       setLoaded(saved);
       setDraft(saved);
       setSavedAt(Date.now());
+      refreshBoundPort();
     } catch (err: unknown) {
       if (isAppError(err) && err.kind === "Validation") {
         setFieldErrors({ [err.message.field]: err.message.reason });
@@ -141,6 +153,13 @@ export function SettingsPage() {
             }
           />
         </Field>
+        {boundPort !== null && loaded && boundPort !== loaded.listen_port && (
+          <p className="-mt-3 text-xs text-amber-300">
+            Listening on {boundPort}. The saved port {loaded.listen_port} was
+            busy, so this build uses the next free port. The saved setting is
+            unchanged.
+          </p>
+        )}
 
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-200">

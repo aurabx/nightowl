@@ -133,16 +133,21 @@ export function McpPage() {
     setSaveError(null);
   };
 
-  // Snippets reflect the SAVED port, not the in-flight draft. Copying a
-  // snippet built from an unsaved port would point the consuming app at
-  // a port NightOwl is not actually listening on.
+  // Snippets reflect the port NightOwl is serving on, not the in-flight
+  // draft. Copying a snippet built from an unsaved port would point the
+  // consuming app at a port NightOwl is not actually listening on. While
+  // running, that is the bound port, which a debug build may have moved.
+  const servedPort =
+    runtimeStatus?.state === "running"
+      ? runtimeStatus.bind_port
+      : loaded?.mcp.port;
   const mcpConfigSnippet = useMemo(
-    () => (loaded ? buildMcpConfigSnippet(loaded.mcp.port) : ""),
-    [loaded],
+    () => (servedPort === undefined ? "" : buildMcpConfigSnippet(servedPort)),
+    [servedPort],
   );
   const mcpCliCommand = useMemo(
-    () => (loaded ? buildMcpCliCommand(loaded.mcp.port) : ""),
-    [loaded],
+    () => (servedPort === undefined ? "" : buildMcpCliCommand(servedPort)),
+    [servedPort],
   );
 
   const copyToClipboard = async (
@@ -215,6 +220,14 @@ export function McpPage() {
         NightOwl's read and SCU operations as MCP tools. Loopback only — no
         authentication. Changes apply on save (no restart required).
       </p>
+      {runtimeStatus?.state === "running" &&
+        loaded &&
+        runtimeStatus.bind_port !== loaded.mcp.port && (
+          <p className="mt-2 rounded border border-amber-700/40 bg-amber-900/20 p-2 text-xs text-amber-300">
+            The saved port {loaded.mcp.port} was busy, so this build serves on{" "}
+            {runtimeStatus.bind_port}. The saved setting is unchanged.
+          </p>
+        )}
       {runtimeStatus?.state === "failed" && (
         <p className="mt-2 rounded border border-red-700/40 bg-red-900/20 p-2 text-xs text-red-300">
           MCP server failed to start: {runtimeStatus.reason}
