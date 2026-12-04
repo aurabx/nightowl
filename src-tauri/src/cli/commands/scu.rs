@@ -5,9 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
 
-use crate::core::dimse::{
-    scu_echo, scu_find, scu_get, scu_move, scu_store, QrRoot, ScuQueryKeys,
-};
+use crate::core::dimse::{scu_echo, scu_find, scu_get, scu_move, scu_store, QrRoot, ScuQueryKeys};
 use crate::core::error::AppError;
 use crate::core::peers::{Peer, PeerStore};
 use crate::core::store::FindLevel;
